@@ -1,8 +1,18 @@
-#ifndef NEXTHOP_H
-#define NEXTHOP_H 1
-
 #include "openvswitch/types.h"
 #include "packets.h"
+#include <errno.h>
+
+#include <inttypes.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+#include <net/if.h>
+#include <sys/socket.h>
+
+#include "flow.h"
+#include "netdev.h"
+#include "packets.h"
+#include "util.h"
 
 #define NEXTHOP_HASH_SIZE 64
 
@@ -18,9 +28,11 @@ struct nexthop_entry {
 struct nexthop_table {
     struct nexthop_entry *buckets[NEXTHOP_HASH_SIZE];
 };
+static struct ovs_mutex nexthop_table_mutex = OVS_MUTEX_INITIALIZER;
 
 void bridge_nexthop_init(void);
+void nexthop_table_init(struct nexthop_table *tbl);
 struct nexthop_entry *nexthop_lookup(const char *port_name);
 void route_insert(struct nexthop_entry *nexthop_entry);
 
-#endif /* nexthop.h */
+

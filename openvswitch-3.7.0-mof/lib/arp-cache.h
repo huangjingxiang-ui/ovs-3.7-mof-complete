@@ -1,11 +1,21 @@
 #ifndef ARP_CACHE_H
 #define ARP_CACHE_H 1
 
-#include <stdint.h>
-#include <net/if.h>
-
 #include "openvswitch/types.h"
 #include "packets.h"
+#include <errno.h>
+
+#include <inttypes.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+#include <net/if.h>
+#include <sys/socket.h>
+
+#include "flow.h"
+#include "netdev.h"
+#include "packets.h"
+#include "util.h"
 
 #define ARP_HASH_SIZE 256
 
@@ -32,12 +42,12 @@ struct arp_table {
     struct arp_entry *buckets[ARP_HASH_SIZE];
 };
 
+void arp_cache_remove(const char *port_name);
 void bridge_arp_cache_init(void);
 void arp_cache_insert(const struct arp_entry *arp_entry);
-struct arp_entry *arp_cache_lookup(const char *port_name);
+void arp_cache_init(struct arp_table *tbl);
+struct arp_entry *arp_cache_lookup( const char *port_name);
 bool arp_cache_lookup_copy(const char *port_name, struct arp_entry *out);
-void arp_cache_remove(const char *port_name);
-struct arp_dst_entry *arp_dst_entry_lookup(struct arp_entry *entry,
-                                           const struct in6_addr *dst_ip);
+struct arp_dst_entry *arp_dst_entry_lookup(struct arp_entry *entry, const struct in6_addr *dst_ip);
 
-#endif /* arp-cache.h */
+#endif

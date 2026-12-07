@@ -94,6 +94,11 @@
 
 VLOG_DEFINE_THIS_MODULE(dpif_netdev);
 
+static bool
+dp_execute_output_action(struct dp_netdev_pmd_thread *pmd,
+                         struct dp_packet_batch *packets_,
+                         bool should_steal, odp_port_t port_no);
+
 /* Auto Load Balancing Defaults */
 #define ALB_IMPROVEMENT_THRESHOLD 25
 #define ALB_LOAD_THRESHOLD 95
@@ -134,6 +139,50 @@ COVERAGE_DEFINE(datapath_drop_invalid_tnl_port);
 COVERAGE_DEFINE(datapath_drop_rx_invalid_packet);
 COVERAGE_DEFINE(datapath_drop_hw_post_process);
 COVERAGE_DEFINE(datapath_drop_hw_post_process_consumed);
+
+
+// 头部进行函数声明
+void pmd_send_arp(struct dp_netdev_pmd_thread *pmd);
+
+/* ARP 缓存表 */
+
+/* 用端口名做哈希 */
+static inline uint32_t arp_hash(const char *port_name)
+{
+    unsigned long hash = 5381;
+    int c;
+
+    while ((c = *port_name++))
+    {
+        hash = ((hash << 5) + hash) + c; /* hash * 33 + c */
+    }
+
+    return (uint32_t)(hash % ARP_HASH_SIZE);
+}
+
+static int
+lookup_any(const char *host_name, struct in6_addr *address)
+{
+    // VLOG_INFO("lookup_any");
+    if (addr_is_ipv6(host_name))
+    {
+        return lookup_ipv6(host_name, address);
+    }
+    else
+    {
+        int r;
+        struct in_addr ip;
+        r = lookup_ip(host_name, &ip);
+        if (r == 0)
+        {
+            in6_addr_set_mapped_ipv4(address, ip.s_addr);
+        }
+        return r;
+    }
+    return ENOENT;
+}
+
+
 
 /* Protects against changes to 'dp_netdevs'. */
 struct ovs_mutex dp_netdev_mutex = OVS_MUTEX_INITIALIZER;
@@ -363,9 +412,9 @@ struct dp_netdev
 
 static struct dp_netdev_port *dp_netdev_lookup_port(const struct dp_netdev *dp,
                                                     odp_port_t)
-    OVS_REQ_RDLOCK(dp->port_rwlock);
+    OVS_REQUIRES(dp->port_mutex);
 
-static void pmd_send_arp(struct dp_netdev_pmd_thread *pmd);
+//static void pmd_send_arp(struct dp_netdev_pmd_thread *pmd);
 
 enum rxq_cycles_counter_type {
     RXQ_CYCLES_PROC_CURR,       /* Cycles spent successfully polling and
@@ -469,6 +518,22 @@ struct tx_port
     struct dp_packet_batch *txq_pkts; /* Only for hash mode. */
     struct dp_netdev_rxq *output_pkts_rxqs[NETDEV_MAX_BURST];
 };
+
+static struct tx_port *
+dp_netdev_lookup_tx_port(struct dp_netdev_pmd_thread *pmd, odp_port_t port_no)
+{
+    struct tx_port *p;
+
+    HMAP_FOR_EACH(p, node, &pmd->send_port_cache)
+    {
+        if (p->port->port_no == port_no)
+        {
+            return p;
+        }
+    }
+    return NULL;
+}
+
 
 /* Contained by struct tx_bond 'member_buckets'. */
 struct member_entry
@@ -2336,12 +2401,13 @@ do_add_port(struct dp_netdev *dp, const char *devname, const char *type,
     port->sf = sf;
 
     struct arp_entry e;
+    //---此处添加arper缓存和路由表的添加
     struct nexthop_entry entry;
     memset(&e, 0, sizeof e);
     memset(&entry, 0, sizeof entry);
     e.odp_port = port->port_no;
     const char *name = netdev_get_name(port->netdev);
-    netdev_get_etheraddr(port->netdev, &e.src_mac);
+   //netdev_get_etheraddr(port->netdev, &e.src_mac);
     if (name) {
         ovs_strlcpy(e.port_name, name, sizeof e.port_name);
         ovs_strlcpy(entry.port_name, name, sizeof entry.port_name);
@@ -2349,7 +2415,7 @@ do_add_port(struct dp_netdev *dp, const char *devname, const char *type,
 
     arp_cache_insert(&e);
     route_insert(&entry);
-
+//-加了route_insert(&entry)
     return 0;
 }
 
@@ -7009,9 +7075,11 @@ dpif_netdev_run(struct dpif *dpif)
                                                    port->port_no))
                     {
                         need_to_flush = false;
-                    } else if (arp_run()) {
+                    } 
+                    /*else if (arp_run()) {
                         pmd_send_arp(non_pmd);
                     }
+                        */
                 }
             }
         }
@@ -7260,6 +7328,7 @@ pmd_thread_main(void *f_)
     dfc_cache_init(&pmd->flow_cache);
     pmd_alloc_static_tx_qid(pmd);
     set_timer_resolution(PMD_TIMER_RES_NS);
+    arp_cache_init(&pmd->arp_tbl);
 
 reload:
     atomic_count_init(&pmd->pmd_overloaded, 0);
@@ -7321,6 +7390,7 @@ reload:
     for (;;)
     {
         uint64_t rx_packets = 0, tx_packets = 0;
+        long long int now = time_msec();
         uint64_t time_slept = 0;
         uint64_t max_sleep;
 
@@ -7444,9 +7514,10 @@ reload:
         pmd_perf_end_iteration(s, rx_packets, tx_packets, time_slept,
                                pmd_perf_metrics_enabled(pmd));
 
-        if (arp_run()) {
+       /* if (arp_run()) {
             pmd_send_arp(pmd);
         }
+            */
         ddos_timer_run();
     }
     ovs_mutex_unlock(&pmd->perf_stats.stats_mutex);
@@ -8924,6 +8995,13 @@ struct dp_packet *ipv6_reassemble(struct dp_packet *pkt, struct ipv6_frag_table 
     return NULL;
 }
 
+static inline odp_port_t
+dp_packet_get_in_port(const struct dp_packet *pkt)
+{
+    return pkt->md.in_port.odp_port;
+}
+
+
 /* Try to process all ('cnt') the 'packets' using only the datapath flow cache
  * 'pmd->flow_cache'. If a flow is not found for a packet 'packets[i]', the
  * miniflow is copied into 'keys' and the packet pointer is moved at the
@@ -9018,6 +9096,114 @@ dfc_processing(struct dp_netdev_pmd_thread *pmd,
         {
             continue;
         }
+
+        // 关于ARP处理
+        struct eth_header *eth = dp_packet_data(packet);
+        if (ntohs(eth->eth_type) == ETH_TYPE_ARP)
+        {
+            // VLOG_INFO("ARP packet received");
+            struct arp_eth_header *arp = (struct arp_eth_header *)(eth + 1);
+            // 把arp的目标ip和源ip存在本地变量中
+            ovs_be32 dst_ip = get_16aligned_be32(&arp->ar_tpa);
+            ovs_be32 src_ip = get_16aligned_be32(&arp->ar_spa);
+
+            //----- 调试打印 -----
+            char tpa_str[INET_ADDRSTRLEN];
+            char spa_str[INET_ADDRSTRLEN];
+            struct in_addr in_tpa, in_spa;
+            in_tpa.s_addr = dst_ip;
+            in_spa.s_addr = src_ip;
+            inet_ntop(AF_INET, &in_tpa, tpa_str, sizeof(tpa_str));
+            inet_ntop(AF_INET, &in_spa, spa_str, sizeof(spa_str));
+            // VLOG_INFO("ARP packet received: op=%d, SPA=%s, TPA=%s", ntohs(arp->ar_op), spa_str, tpa_str);
+
+            if (ntohs(arp->ar_op) == ARP_OP_REPLY)
+            {
+                // VLOG_INFO("Processing ARP REPLY");
+                struct eth_addr dst_mac;
+                struct eth_addr src_mac;
+                // 将arp包中已知的src的mac地址存下来，把 arp 报文里的 Sender MAC 复制到本地变量 dst_mac 里。
+                memcpy(&dst_mac, &arp->ar_sha, ETH_ADDR_LEN);
+                // 拿到端口号
+                odp_port_t in_port = dp_packet_get_in_port(packet);
+                // VLOG_INFO("pkt in_port=%d", in_port);
+                struct dp_netdev *dp = pmd->dp;
+                // 查找 in_port 对应的 dp_netdev_port
+
+                struct dp_netdev_port *port = dp_netdev_lookup_port(dp, in_port);
+                if (port)
+                {
+                    struct netdev *netdev = port->netdev;
+                    if (!netdev_get_etheraddr(netdev, &src_mac))
+                    { // 直接写入 dst_mac
+                      // VLOG_INFO("MAC = " ETH_ADDR_FMT "\n", ETH_ADDR_ARGS(dst_mac));
+                    }
+                    else
+                    {
+                        // VLOG_WARN("Failed to get MAC from netdev");
+                    }
+                }
+                // 将信息插入ARP缓存表
+                struct in6_addr src_ip6;
+                struct in6_addr dst_ip6;
+                lookup_any(spa_str, &dst_ip6);
+
+                // 改成下面的形式
+                struct arp_entry *e = arp_cache_lookup(netdev_get_name(port->netdev));
+                // e->dst_ip = dst_ip6;
+                // e->dst_mac = dst_mac;
+
+                struct arp_entry entry;
+                memset(&entry, 0, sizeof(entry));
+                struct arp_dst_entry *dst_entry = xzalloc(sizeof *dst_entry);
+                entry.src_ip = e->src_ip;
+                entry.src_mac = e->src_mac;
+                dst_entry->dst_ip = dst_ip6;  // 这将作为目标条目添加到dst_list中
+                dst_entry->dst_mac = dst_mac; // 这将作为目标条目添加到dst_list中
+                dst_entry->next = entry.dst_list;
+                entry.dst_list = dst_entry;
+                entry.odp_port = in_port;
+                ovs_strlcpy(entry.port_name, netdev_get_name(port->netdev), sizeof entry.port_name);
+                // 插入ARP条目（在新的"一对多"结构中，这会将目标信息添加到目标链表中）
+                arp_cache_insert(&entry);
+
+                /*VLOG_INFO("Stored ARP entry: port=%u, SPA=%s, SHA=" ETH_ADDR_FMT
+                          ", TPA=%s, THA=" ETH_ADDR_FMT,
+                          in_port,
+                          spa_str, ETH_ADDR_ARGS(src_mac),
+                          tpa_str, ETH_ADDR_ARGS(dst_mac));*/
+                // === 查 ARP 表，拿到本端口 IP ===
+                const char *port_name = netdev_get_name(port->netdev);
+                struct arp_entry *self_entry = arp_cache_lookup(port_name);
+                if (!self_entry)
+                {
+                    // VLOG_WARN("No ARP entry for port %s, cannot send reply", port_name);
+                    continue;
+                }
+                ovs_be32 my_ip = in6_addr_get_mapped_ipv4(&self_entry->src_ip);
+
+                // === 请求方 MAC/IP ===
+                struct eth_addr target_mac;
+                memcpy(&target_mac, &arp->ar_sha, ETH_ADDR_LEN);
+                ovs_be32 target_ip = get_16aligned_be32(&arp->ar_spa);
+
+                // === 本端 MAC ===
+                struct eth_addr local_mac;
+                if (netdev_get_etheraddr(port->netdev, &local_mac))
+                {
+                    // VLOG_WARN("Failed to get MAC for port %s", port_name);
+                    continue;
+                }
+
+                // === 找到 tx_port，发送 Reply ===
+                struct tx_port *tx = dp_netdev_lookup_tx_port(pmd, port->port_no);
+                if (tx)
+                {
+                    // send_arp_reply_on_port(pmd, tx, local_mac, my_ip, target_mac, target_ip);
+                }
+            }
+        }
+
 
         if (!flow && simple_match_enabled)
         {
@@ -9384,63 +9570,7 @@ fast_path_processing(struct dp_netdev_pmd_thread *pmd,
                             upcall_fail_cnt);
 }
 
-/* 收包路径 ARP Reply 处理：把请求方 MAC/IP 存入 ARP 表的 dst 链表，
- * 并从批次中移除 ARP 包，使其不进入后续 dfc/upcall 处理。 */
-static void
-arp_process_input(struct dp_netdev_pmd_thread *pmd,
-                  struct dp_packet_batch *packets)
-{
-    size_t out = 0;
 
-    for (size_t i = 0; i < dp_packet_batch_size(packets); i++) {
-        struct dp_packet *packet = packets->packets[i];
-        struct eth_header *eth = dp_packet_data(packet);
-
-        if (ntohs(eth->eth_type) == ETH_TYPE_ARP) {
-            struct arp_eth_header *arp = (struct arp_eth_header *)(eth + 1);
-
-            if (ntohs(arp->ar_op) == ARP_OP_REPLY) {
-                ovs_be32 spa = get_16aligned_be32(&arp->ar_spa);
-                struct in6_addr dst_ip6;
-                in6_addr_set_mapped_ipv4(&dst_ip6, spa);
-
-                struct eth_addr dst_mac;
-                memcpy(&dst_mac, &arp->ar_sha, ETH_ADDR_LEN);
-
-                odp_port_t in_port = packet->md.in_port.odp_port;
-                struct dp_netdev_port *port =
-                    dp_netdev_lookup_port(pmd->dp, in_port);
-                if (port) {
-                    const char *port_name = netdev_get_name(port->netdev);
-                    struct arp_entry *e = arp_cache_lookup(port_name);
-                    if (e) {
-                        struct arp_entry entry;
-                        memset(&entry, 0, sizeof entry);
-                        entry.src_ip = e->src_ip;
-                        entry.src_mac = e->src_mac;
-                        entry.odp_port = in_port;
-                        ovs_strlcpy(entry.port_name, port_name,
-                                    sizeof entry.port_name);
-
-                        struct arp_dst_entry *dst = xzalloc(sizeof *dst);
-                        dst->dst_ip = dst_ip6;
-                        dst->dst_mac = dst_mac;
-                        dst->next = entry.dst_list;
-                        entry.dst_list = dst;
-
-                        arp_cache_insert(&entry);
-                    }
-                }
-            }
-
-            dp_packet_delete(packet);
-        } else {
-            packets->packets[out++] = packet;
-        }
-    }
-
-    packets->count = out;
-}
 
 /* 周期性 ARP 触发入口。主动周期发送保持禁用（与参考实现一致），
  * ARP 请求由出方向 dp_execute_output_action 按需发送。 */
@@ -9487,7 +9617,7 @@ dp_netdev_input__(struct dp_netdev_pmd_thread *pmd,
 
     n_batches = 0;
 
-    arp_process_input(pmd, packets);
+    //arp_process_input(pmd, packets);
 
     dfc_processing(pmd, packets, keys, missed_keys, batches, &n_batches,
                    flow_map, &n_flows, index_map, md_is_valid, port_no);
