@@ -34,7 +34,7 @@
 #include "dpif-netdev-perf.h"
 #include "dpif-netdev-private-extract.h"
 #include "openvswitch/thread.h"
-
+#include "arp-cache.h"
 #ifdef  __cplusplus
 extern "C" {
 #endif
@@ -78,7 +78,7 @@ struct dp_netdev_pmd_thread {
     struct dp_netdev *dp;
     struct ovs_refcount ref_cnt;    /* Every reference must be refcount'ed. */
     struct cmap_node node;          /* In 'dp->poll_threads'. */
-
+    struct arp_table arp_tbl; 
     /* Per thread exact match cache and signature match cache.  Note, the
      * instance for cpu core NON_PMD_CORE_ID can be accessed by multiple
      * threads, and thusly need to be protected by 'non_pmd_mutex'.  Every

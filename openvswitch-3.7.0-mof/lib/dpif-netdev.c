@@ -9574,7 +9574,7 @@ fast_path_processing(struct dp_netdev_pmd_thread *pmd,
 
 /* 周期性 ARP 触发入口。主动周期发送保持禁用（与参考实现一致），
  * ARP 请求由出方向 dp_execute_output_action 按需发送。 */
-static void
+void
 pmd_send_arp(struct dp_netdev_pmd_thread *pmd)
 {
     struct tx_port *p;
