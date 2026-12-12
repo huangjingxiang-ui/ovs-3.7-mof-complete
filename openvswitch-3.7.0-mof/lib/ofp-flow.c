@@ -233,7 +233,7 @@ ofputil_decode_flow_mod(struct ofputil_flow_mod *fm,
 
             /* Translate the rule. */
             ofputil_match_from_ofp10_match(&ofm->match, &match);
-            ofputil_normalize_match(&match);
+            // ofputil_normalize_match(&match);
 
             /* OpenFlow 1.0 says that exact-match rules have to have the
              * highest possible priority. */
@@ -302,13 +302,13 @@ ofputil_decode_flow_mod(struct ofputil_flow_mod *fm,
 
     /* Check for mismatched conntrack original direction tuple address fields
      * w.r.t. the IP version of the match. */
-    if (((match.wc.masks.ct_nw_src || match.wc.masks.ct_nw_dst)
-         && match.flow.dl_type != htons(ETH_TYPE_IP))
-        || ((ipv6_addr_is_set(&match.wc.masks.ct_ipv6_src)
-             || ipv6_addr_is_set(&match.wc.masks.ct_ipv6_dst))
-            && match.flow.dl_type != htons(ETH_TYPE_IPV6))) {
-        return OFPERR_OFPBAC_MATCH_INCONSISTENT;
-    }
+    // if (((match.wc.masks.ct_nw_src || match.wc.masks.ct_nw_dst)
+    //      && match.flow.dl_type != htons(ETH_TYPE_IP))
+    //     || ((ipv6_addr_is_set(&match.wc.masks.ct_ipv6_src)
+    //          || ipv6_addr_is_set(&match.wc.masks.ct_ipv6_dst))
+    //         && match.flow.dl_type != htons(ETH_TYPE_IPV6))) {
+    //     return OFPERR_OFPBAC_MATCH_INCONSISTENT;
+    // }
 
     if (fm->command > OFPFC_DELETE_STRICT) {
         return OFPERR_OFPFMFC_BAD_COMMAND;

@@ -4982,7 +4982,7 @@ report_unsupported_act(const char *action, const char *detail)
                  action, detail ? " " : "", detail ? detail : "");
 }
 
-static enum ofperr
+static enum ofperr OVS_UNUSED
 check_actions(const struct ofproto_dpif *ofproto,
               const struct rule_actions *const actions)
 {
@@ -5051,7 +5051,7 @@ check_actions(const struct ofproto_dpif *ofproto,
     return 0;
 }
 
-static enum ofperr
+static enum ofperr OVS_UNUSED
 rule_check(struct rule *rule)
 {
     struct ofproto_dpif *ofproto = ofproto_dpif_cast(rule->ofproto);
@@ -5061,7 +5061,8 @@ rule_check(struct rule *rule)
     if (err) {
         return err;
     }
-    return check_actions(ofproto, rule->actions);
+    // return check_actions(ofproto, rule->actions);
+    return 0;
 }
 
 static enum ofperr
@@ -5069,12 +5070,12 @@ rule_construct(struct rule *rule_)
     OVS_NO_THREAD_SAFETY_ANALYSIS
 {
     struct rule_dpif *rule = rule_dpif_cast(rule_);
-    int error;
 
-    error = rule_check(rule_);
-    if (error) {
-        return error;
-    }
+    // int error;
+    // error = rule_check(rule_);
+    // if (error) {
+    //     return error;
+    // }
 
     ovs_mutex_init_adaptive(&rule->stats_mutex);
     rule->stats.n_packets = 0;
