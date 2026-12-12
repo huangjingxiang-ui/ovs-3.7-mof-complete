@@ -8907,36 +8907,40 @@ commit_encap_decap_action(const struct flow *flow,
 enum slow_path_reason
 commit_odp_actions(const struct flow *flow, struct flow *base,
                    struct ofpbuf *odp_actions, struct flow_wildcards *wc,
-                   bool use_masked, bool pending_encap, bool pending_decap,
-                   struct ofpbuf *encap_data)
+                   bool use_masked,
+                   bool pending_encap OVS_UNUSED,
+                   bool pending_decap OVS_UNUSED,
+                   struct ofpbuf *encap_data OVS_UNUSED)
 {
     /* If you add a field that OpenFlow actions can change, and that is visible
      * to the datapath (including all data fields), then you should also add
      * code here to commit changes to the field. */
     BUILD_ASSERT_DECL(FLOW_WC_SEQ == 43);
 
-    enum slow_path_reason slow1, slow2;
-    bool mpls_done = false;
+    /* MOF: custom actions already emit the remaining ODP actions and update
+     * the flow, so only the Ethernet header is committed here.  This mirrors
+     * the 2.16 MOF tree. */
+    enum slow_path_reason slow1 = 0, slow2 = 0;
 
-    commit_encap_decap_action(flow, base, odp_actions, wc,
-                              pending_encap, pending_decap, encap_data);
+    // commit_encap_decap_action(flow, base, odp_actions, wc,
+    //                           pending_encap, pending_decap, encap_data);
     commit_set_ether_action(flow, base, odp_actions, wc, use_masked);
     /* Make packet a non-MPLS packet before committing L3/4 actions,
      * which would otherwise do nothing. */
-    if (eth_type_mpls(base->dl_type) && !eth_type_mpls(flow->dl_type)) {
-        commit_mpls_action(flow, base, odp_actions, false);
-        mpls_done = true;
-    }
-    commit_set_nsh_action(flow, base, odp_actions, wc, use_masked);
-    slow1 = commit_set_nw_action(flow, base, odp_actions, wc, use_masked);
-    commit_set_port_action(flow, base, odp_actions, wc, use_masked);
-    slow2 = commit_set_icmp_action(flow, base, odp_actions, wc);
-    if (!mpls_done) {
-        commit_mpls_action(flow, base, odp_actions, false);
-    }
-    commit_vlan_action(flow, base, odp_actions, wc);
-    commit_set_priority_action(flow, base, odp_actions, wc, use_masked);
-    commit_set_pkt_mark_action(flow, base, odp_actions, wc, use_masked);
+    // if (eth_type_mpls(base->dl_type) && !eth_type_mpls(flow->dl_type)) {
+    //     commit_mpls_action(flow, base, odp_actions, false);
+    //     mpls_done = true;
+    // }
+    // commit_set_nsh_action(flow, base, odp_actions, wc, use_masked);
+    // slow1 = commit_set_nw_action(flow, base, odp_actions, wc, use_masked);
+    // commit_set_port_action(flow, base, odp_actions, wc, use_masked);
+    // slow2 = commit_set_icmp_action(flow, base, odp_actions, wc);
+    // if (!mpls_done) {
+    //     commit_mpls_action(flow, base, odp_actions, false);
+    // }
+    // commit_vlan_action(flow, base, odp_actions, wc);
+    // commit_set_priority_action(flow, base, odp_actions, wc, use_masked);
+    // commit_set_pkt_mark_action(flow, base, odp_actions, wc, use_masked);
 
     return slow1 ? slow1 : slow2;
 }
