@@ -7502,6 +7502,16 @@ odp_flow_key_to_flow__(const struct nlattr *key, size_t key_len,
         *errorp = NULL;
     }
 
+    //==================================================================
+    // MOF: ukey key/mask 以单个 OVS_BE16_MAX 属性承载整条 flow 的
+    // miniflow，这里统一展开；odp_flow_key_to_mask() 也走本函数。
+    //==================================================================
+    if (key_len >= sizeof *key && key->nla_type == OVS_BE16_MAX) {
+        char *data = (char *) (key + 1);
+        miniflow_expand(data, flow);
+        return ODP_FIT_PERFECT;
+    }
+
     const struct nlattr *attrs[OVS_KEY_ATTR_MAX + 1];
     uint64_t expected_attrs;
     uint64_t present_attrs;
