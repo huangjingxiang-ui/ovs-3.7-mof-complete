@@ -77,8 +77,18 @@ COVERAGE_DEFINE(ofproto_recv_openflow);
 COVERAGE_DEFINE(ofproto_reinit_ports);
 COVERAGE_DEFINE(ofproto_update_port);
 
-/* Default fields to use for prefix tries in each flow table, unless something
- * else is configured. */
+/* 每个流表默认用于前缀 trie 的字段，除非另有配置。
+ *
+ * MOF 备注：2.16 MOF 版本额外定义了
+ *     const enum mf_field_id prefix_fields[3] =
+ *         { MFF_IPV4_DST, MFF_IPV6_SRC, MFF_IPV6_DST };
+ * 并在 oftable_init() 中使用。3.7 保留下面的 4 字段默认值，有意不与
+ * 该 2.16 MOF 改动对齐。需要注意：bridge_configure_tables() 启动时会用
+ * default_prefix_fields 覆盖 oftable_init() 的设置，因此 2.16 的
+ * prefix_fields[3] 在正常 ovs-vswitchd 运行中并不会真正生效（其运行时
+ * 实际生效的集合是 {IPv4 DST, IPv4 SRC}），而 3.7 使用 4 个前缀 trie
+ * （CLS_MAX_TRIES == 4）。如果后续有其他前缀 trie 需求，直接修改此数组
+ * （以及 oftable_init()）即可。 */
 const enum mf_field_id default_prefix_fields[4] =
     { MFF_IPV4_DST, MFF_IPV4_SRC, MFF_IPV6_DST, MFF_IPV6_SRC };
 
